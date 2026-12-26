@@ -39,7 +39,7 @@ def readonly(url: str | None = None):
         conn.rollback()
 
 
-def _refuse_superuser(conn: psycopg.Connection) -> None:
+def refuse_superuser(conn: psycopg.Connection) -> None:
     if os.environ.get("PG_DOCTOR_ALLOW_SUPERUSER") == "1":
         return
     row = conn.execute(
@@ -57,7 +57,7 @@ def _refuse_superuser(conn: psycopg.Connection) -> None:
 def query(sql: str, limit: int = 50, url: str | None = None) -> dict[str, Any]:
     limit = max(1, min(limit, MAX_ROWS))
     with readonly(url) as conn:
-        _refuse_superuser(conn)
+        refuse_superuser(conn)
         conn.execute("DECLARE pgd NO SCROLL CURSOR FOR " + sql, prepare=True)
         rows = conn.execute(f"FETCH {limit + 1} FROM pgd").fetchall()
     return {"rows": rows[:limit], "truncated": len(rows) > limit}
@@ -66,6 +66,6 @@ def query(sql: str, limit: int = 50, url: str | None = None) -> dict[str, Any]:
 def explain(sql: str, url: str | None = None) -> Any:
     """Plan only. The statement is never executed."""
     with readonly(url) as conn:
-        _refuse_superuser(conn)
+        refuse_superuser(conn)
         row = conn.execute("EXPLAIN (FORMAT JSON) " + sql, prepare=True).fetchone()
     return row["QUERY PLAN"][0]["Plan"]

@@ -53,5 +53,5 @@ The test cases were written before the agent first ran, and were not changed to 
 ## Known limits
 
 - A model can pass the findings and still write a policy that is wrong for the business. The hidden access tests catch that in the benchmark, but a real user must still review the migration.
-- Recursive policies are not caught by `test_migration`, only by the access tests. They caused 5 of the agent's 8 benchmark failures. Querying each table as `authenticated` inside `test_migration` would surface them; it needs new benchmark cases to measure the change fairly.
+- Recursive policies caused 5 of the agent's 8 benchmark failures. Postgres detects them while planning, so `diagnose` and `test_migration` now run `EXPLAIN` as each API role. Planning can call functions, so this never happens as a superuser: the sandbox uses the restricted owner role. Recursion hidden inside a function that isn't `SECURITY DEFINER` only shows up when the query runs, so it is still missed. Because the check was designed after seeing those failures, a fair measurement needs unseen cases: the `new` split has 8, written before any model ran on them.
 - The read-only guarantee covers the database, not the data's privacy: query results go to the AI client.
