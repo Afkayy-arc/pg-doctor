@@ -1,0 +1,25 @@
+-- One planted fault per check, next to a healthy twin that must not be reported.
+CREATE SCHEMA auth;
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS 'SELECT null::uuid';
+CREATE TABLE good (id int PRIMARY KEY, owner uuid);
+ALTER TABLE good ENABLE ROW LEVEL SECURITY;
+CREATE POLICY own ON good USING (owner = (SELECT auth.uid()));
+CREATE TABLE "No RLS" (id int PRIMARY KEY);
+CREATE TABLE open_writes (id int PRIMARY KEY);
+ALTER TABLE open_writes ENABLE ROW LEVEL SECURITY;
+CREATE POLICY anyone ON open_writes FOR INSERT WITH CHECK (true);
+CREATE POLICY readable ON open_writes FOR SELECT USING (true);
+CREATE TABLE per_row (id int PRIMARY KEY, owner uuid);
+ALTER TABLE per_row ENABLE ROW LEVEL SECURITY;
+CREATE POLICY own ON per_row USING (owner = auth.uid());
+CREATE VIEW leaky AS SELECT * FROM good;
+CREATE VIEW safe WITH (security_invoker = true) AS SELECT * FROM good;
+CREATE FUNCTION bad_definer(a int) RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1';
+CREATE FUNCTION ok_definer() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = '' AS 'SELECT 1';
+CREATE TABLE child (id int PRIMARY KEY, bad_id int REFERENCES good, ok_id int REFERENCES good);
+ALTER TABLE child ENABLE ROW LEVEL SECURITY;
+CREATE INDEX child_ok ON child (ok_id);
+CREATE INDEX child_ok_copy ON child (ok_id);
+CREATE TABLE no_pk (id int);
+ALTER TABLE no_pk ENABLE ROW LEVEL SECURITY;
+INSERT INTO good SELECT g FROM generate_series(1, 300) g;
