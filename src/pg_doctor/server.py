@@ -5,7 +5,7 @@ from typing import Any
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
 
-from . import checks, db
+from . import checks, db, docs
 
 mcp = MCPServer(
     "pg-doctor",
@@ -86,6 +86,12 @@ def slow_queries(limit: int = 10) -> list[dict[str, Any]]:
             f" round(mean_exec_time::numeric, 2)::float AS mean_ms, rows FROM {ext['s']}.pg_stat_statements"
             " WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())"
             " ORDER BY total_exec_time DESC LIMIT %s", (max(1, min(limit, 50)),)).fetchall()
+
+
+@mcp.tool(annotations=READ)
+def search_docs(question: str, limit: int = 5) -> list[dict[str, Any]]:
+    """Search the Postgres 17 and Supabase docs. Cite the returned url for any claim you take from a section."""
+    return docs.search(question, max(1, min(limit, 10)))
 
 
 def main() -> None:
