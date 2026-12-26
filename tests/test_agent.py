@@ -43,10 +43,14 @@ def test_gives_up_without_a_result(box, monkeypatch):
     ("DROP TABLE notes;", "lost rows"),
     (f"BEGIN; {GOOD} COMMIT;", "Remove BEGIN"),
     (f"{GOOD} CREATE TABLE other (id int PRIMARY KEY);", "new findings"),
-    ("COPY notes TO PROGRAM 'id';", "permission denied"),
-    ("ALTER ROLE postgres PASSWORD 'x';", "permission denied"),
-    ("CREATE EXTENSION file_fdw;", "permission denied"),
+    ("COPY notes TO PROGRAM 'id';", "privilege"),
+    ("ALTER ROLE postgres PASSWORD 'x';", "privilege"),
+    ("CREATE EXTENSION file_fdw;", "privilege"),
 ])
 def test_bad_migrations_are_refused(box, sql, reason):
     targets = {(f["check"], f["object"]) for f in box.findings()}
-    assert reason in agent.problems(box.try_migration(sql), targets)
+    why = agent.problems(box.try_migration(sql), targets)
+    if reason == "privilege":  # the wording differs between Postgres versions
+        assert why.startswith("It does not apply") and ("permission denied" in why or "must be superuser" in why)
+    else:
+        assert reason in why
