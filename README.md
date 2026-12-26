@@ -6,14 +6,16 @@ An MCP server that lets an AI assistant find security and performance problems i
 
 | Tool | What it does |
 |---|---|
-| `diagnose` | Runs 8 catalog checks and suggests SQL fixes |
+| `diagnose` | Runs 9 checks and suggests SQL fixes |
 | `describe_table`, `list_tables` | Schema, indexes, constraints and RLS policies |
 | `run_query` | One `SELECT`, capped at 200 rows and 10 seconds |
 | `explain_query` | Estimated plan, without executing the statement |
 | `slow_queries` | Top statements from `pg_stat_statements` |
 | `search_docs` | Finds the Postgres 17 or Supabase docs section that answers a question, with its URL |
 
-`diagnose` looks for tables exposed without RLS, write policies open to everyone, views that bypass RLS, `SECURITY DEFINER` functions without a fixed `search_path`, auth calls evaluated per row, unindexed foreign keys, missing primary keys and duplicate indexes.
+`diagnose` looks for tables exposed without RLS, write policies open to everyone, views that bypass RLS, `SECURITY DEFINER` functions without a fixed `search_path`, auth calls evaluated per row, unindexed foreign keys, missing primary keys, duplicate indexes and policies that recurse forever.
+
+The recursion check plans a query as each API role without running it. It needs a role that is not a superuser and can `SET ROLE` to `anon` and `authenticated`; otherwise it reports that it was not tested.
 
 ## Use it
 
@@ -83,7 +85,7 @@ The set is small, so treat differences of one or two questions as noise. Reprodu
 
 The one-line suggestions mostly fail because enabling RLS without the right policies locks real users out. Writing those policies is the agent's job. A typical solved case took 4 steps, about 8k tokens and 30 seconds.
 
-**Where it fails.** `shared_files` failed on all 3 seeds and `team_members` on 2. In both, the agent wrote a policy that queries its own table, which causes infinite recursion. The sandbox's own checks don't see that; only the hidden access tests catch it. The other failures left a table writable or readable by `anon`. Raw runs, with every tool call, are in `evals/results/`.
+**Where it fails.** `shared_files` failed on all 3 seeds and `team_members` on 2. In both, the agent wrote a policy that queries its own table, which causes infinite recursion. At the time the sandbox didn't check for that; only the hidden access tests caught it. It does now: replaying the saved runs, the new check rejects all 8 recursive migrations (5 with docs, 3 without) and none of the ones that passed. The scores above are from before this change, and the agent has not been rerun yet. The other failures left a table writable or readable by `anon`. Raw runs, with every tool call, are in `evals/results/`.
 
 **Docs search barely mattered.** With docs available, the agent searched only 4 times in 36 runs. The comparison without docs was cut short by a power outage (one complete seed: 8/12, against 9/12 with docs on the same seed), so I'm not claiming a difference.
 

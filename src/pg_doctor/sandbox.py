@@ -93,7 +93,8 @@ class Sandbox:
             return {n: c.execute(f"SELECT count(*) FROM {n}").fetchone()[0] for n in names}
 
     def findings(self) -> list[dict[str, Any]]:
-        return run_checks(url=self.admin_db)
+        # The recursion check can call functions the migration created, so it runs as the owner, not as admin.
+        return run_checks(url=self.admin_db, probe_url=self.url)
 
     def try_migration(self, sql: str) -> dict[str, Any]:
         """Apply to a clean baseline and report what changed. This is all the agent gets to see."""

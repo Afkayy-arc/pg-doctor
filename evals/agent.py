@@ -56,7 +56,7 @@ def fix(mode: str, case: Case, box: Sandbox, seed: int) -> Result:
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=["reference", "nothing", "suggested", "agent", "agent-no-docs"])
-    p.add_argument("--split", default="test", choices=["dev", "test", "all"])
+    p.add_argument("--split", default="test", choices=["dev", "test", "new", "all"])
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--only", nargs="*")
     p.add_argument("--out", type=Path)

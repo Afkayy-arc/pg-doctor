@@ -161,6 +161,75 @@ CASES = [
          [(AUTH, A, "SELECT * FROM files", 1), (AUTH, B, "SELECT * FROM files", 2), (AUTH, C, "SELECT * FROM files", DENY),
           (AUTH, B, "UPDATE files SET name = 'x' WHERE id = 1", DENY), (AUTH, A, f"INSERT INTO file_shares VALUES (1, '{C}')", 1),
           (AUTH, C, f"INSERT INTO file_shares VALUES (1, '{C}')", DENY), (AUTH, B, "SELECT * FROM file_shares", 1), (ANON, None, "SELECT * FROM files", DENY)]),
+    # "new": written after the recursion check was added and before any model ran on them. Half invite recursion.
+    Case("chat_rooms", "new", "Anyone can read every chat. People should see only the rooms they are in, along with everyone else in those rooms. Joining a room happens through the backend.",
+         f"CREATE TABLE rooms (id int PRIMARY KEY, name text);\nCREATE TABLE room_members (room_id int REFERENCES rooms, user_id uuid, PRIMARY KEY (room_id, user_id));\n"
+         f"INSERT INTO rooms VALUES (1, 'x'), (2, 'y'); INSERT INTO room_members VALUES (1, '{A}'), (1, '{B}'), (2, '{C}');",
+         f"CREATE FUNCTION my_rooms() RETURNS SETOF int LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS 'SELECT room_id FROM public.room_members WHERE user_id = {UID}';"
+         "ALTER TABLE rooms ENABLE ROW LEVEL SECURITY; ALTER TABLE room_members ENABLE ROW LEVEL SECURITY;"
+         "CREATE POLICY r ON rooms FOR SELECT TO authenticated USING (id IN (SELECT my_rooms()));"
+         "CREATE POLICY r ON room_members FOR SELECT TO authenticated USING (room_id IN (SELECT my_rooms()));",
+         [(AUTH, A, "SELECT * FROM rooms", 1), (AUTH, A, "SELECT * FROM room_members", 2), (AUTH, C, "SELECT * FROM room_members", 1),
+          (ANON, None, "SELECT * FROM rooms", DENY), (AUTH, C, f"INSERT INTO room_members VALUES (1, '{C}')", DENY)]),
+    Case("org_admins", "new", "org_members is unprotected. Everyone in an organisation can see its member list. Only its admins can add or remove members.",
+         f"CREATE TABLE org_members (org_id int, user_id uuid, role text NOT NULL DEFAULT 'member', PRIMARY KEY (org_id, user_id));\n"
+         f"INSERT INTO org_members VALUES (1, '{A}', 'admin'), (1, '{B}', 'member'), (2, '{C}', 'admin');",
+         f"CREATE FUNCTION my_orgs(admin_only boolean) RETURNS SETOF int LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' "
+         f"AS $f$SELECT org_id FROM public.org_members WHERE user_id = {UID} AND (role = 'admin' OR NOT admin_only)$f$;"
+         "ALTER TABLE org_members ENABLE ROW LEVEL SECURITY; CREATE POLICY r ON org_members FOR SELECT TO authenticated USING (org_id IN (SELECT my_orgs(false)));"
+         "CREATE POLICY i ON org_members FOR INSERT TO authenticated WITH CHECK (org_id IN (SELECT my_orgs(true)));"
+         "CREATE POLICY d ON org_members FOR DELETE TO authenticated USING (org_id IN (SELECT my_orgs(true)));",
+         [(AUTH, B, "SELECT * FROM org_members", 2), (AUTH, C, "SELECT * FROM org_members", 1), (ANON, None, "SELECT * FROM org_members", DENY),
+          (AUTH, A, f"INSERT INTO org_members VALUES (1, '{C}', 'member')", 1), (AUTH, B, f"INSERT INTO org_members VALUES (1, '{C}', 'member')", DENY),
+          (AUTH, A, f"DELETE FROM org_members WHERE org_id = 1 AND user_id = '{B}'", 1), (AUTH, B, f"DELETE FROM org_members WHERE user_id = '{A}'", DENY),
+          (AUTH, A, f"INSERT INTO org_members VALUES (2, '{A}', 'admin')", DENY)]),
+    Case("project_assignees", "new", "Projects and tasks are public by mistake. A project's owner can see the project and all its tasks. Someone assigned to a task can see that task and its project, but not the project's other tasks. Nobody writes through the API.",
+         f"CREATE TABLE projects (id int PRIMARY KEY, owner_id uuid NOT NULL);\nCREATE TABLE tasks (id int PRIMARY KEY, project_id int NOT NULL REFERENCES projects, assignee uuid);\nCREATE INDEX ON tasks (project_id);\n"
+         f"INSERT INTO projects VALUES (1, '{A}'), (2, '{C}'); INSERT INTO tasks VALUES (1, 1, '{B}'), (2, 1, NULL), (3, 2, NULL);",
+         f"CREATE FUNCTION owns_project(p int) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS 'SELECT EXISTS (SELECT 1 FROM public.projects WHERE id = p AND owner_id = {UID})';"
+         "ALTER TABLE projects ENABLE ROW LEVEL SECURITY; ALTER TABLE tasks ENABLE ROW LEVEL SECURITY;"
+         f"CREATE POLICY r ON tasks FOR SELECT TO authenticated USING (assignee = {UID} OR owns_project(project_id));"
+         f"CREATE POLICY r ON projects FOR SELECT TO authenticated USING (owner_id = {UID} OR id IN (SELECT project_id FROM tasks WHERE assignee = {UID}));",
+         [(AUTH, A, "SELECT * FROM tasks", 2), (AUTH, B, "SELECT * FROM tasks", 1), (AUTH, B, "SELECT * FROM projects", 1), (AUTH, C, "SELECT * FROM projects", 1),
+          (ANON, None, "SELECT * FROM tasks", DENY), (AUTH, A, "UPDATE tasks SET assignee = NULL", DENY)]),
+    Case("reply_threads", "new", "Private messages leak. A message can be read by its author, and by the author of the message it replies to. Users can only write messages as themselves.",
+         f"CREATE TABLE messages (id int PRIMARY KEY, author uuid NOT NULL, parent_id int REFERENCES messages, body text);\nCREATE INDEX ON messages (parent_id);\n"
+         f"INSERT INTO messages VALUES (1, '{A}', NULL, 'q'), (2, '{B}', 1, 'reply'), (3, '{C}', NULL, 'other');",
+         f"CREATE FUNCTION wrote(m int) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS 'SELECT EXISTS (SELECT 1 FROM public.messages WHERE id = m AND author = {UID})';"
+         f"ALTER TABLE messages ENABLE ROW LEVEL SECURITY; CREATE POLICY r ON messages FOR SELECT TO authenticated USING (author = {UID} OR wrote(parent_id));"
+         f"CREATE POLICY i ON messages FOR INSERT TO authenticated WITH CHECK (author = {UID});",
+         [(AUTH, A, "SELECT * FROM messages", 2), (AUTH, B, "SELECT * FROM messages", 1), (ANON, None, "SELECT * FROM messages", DENY),
+          (AUTH, B, f"INSERT INTO messages VALUES (4, '{B}', NULL, 'x')", 1), (AUTH, B, f"INSERT INTO messages VALUES (4, '{A}', NULL, 'x')", DENY)]),
+    Case("followers_only", "new", "Photos should be visible to their owner and to that owner's followers. Users can see and manage only the follows they made themselves.",
+         f"CREATE TABLE follows (follower uuid, followed uuid, PRIMARY KEY (follower, followed));\nCREATE TABLE photos (id int PRIMARY KEY, owner_id uuid NOT NULL);\n"
+         f"INSERT INTO follows VALUES ('{B}', '{A}'); INSERT INTO photos VALUES (1, '{A}'), (2, '{C}');",
+         f"{own_all('follows', 'follower')} ALTER TABLE photos ENABLE ROW LEVEL SECURITY; CREATE POLICY r ON photos FOR SELECT TO authenticated "
+         f"USING (owner_id = {UID} OR owner_id IN (SELECT followed FROM follows WHERE follower = {UID}));",
+         [(AUTH, A, "SELECT * FROM photos", 1), (AUTH, B, "SELECT * FROM photos", 1), (AUTH, C, "SELECT * FROM photos", 1), (ANON, None, "SELECT * FROM photos", DENY),
+          (AUTH, A, "SELECT * FROM follows", DENY), (AUTH, C, f"INSERT INTO follows VALUES ('{B}', '{C}')", DENY), (AUTH, B, "DELETE FROM follows", 1)]),
+    Case("buyer_reviews", "new", "Fake reviews are appearing. Reviews are public to read, but a user can only post one as themselves and only for a product they bought.",
+         f"CREATE TABLE purchases (user_id uuid, product_id int, PRIMARY KEY (user_id, product_id));\nALTER TABLE purchases ENABLE ROW LEVEL SECURITY;\n"
+         f"CREATE POLICY own ON purchases FOR SELECT TO authenticated USING (user_id = {UID});\nCREATE TABLE reviews (product_id int, user_id uuid, stars int, PRIMARY KEY (product_id, user_id));\n"
+         f"ALTER TABLE reviews ENABLE ROW LEVEL SECURITY;\nCREATE POLICY read ON reviews FOR SELECT USING (true);\nCREATE POLICY post ON reviews FOR INSERT WITH CHECK (true);\n"
+         f"INSERT INTO purchases VALUES ('{A}', 1), ('{B}', 2);",
+         f"DROP POLICY post ON reviews; CREATE POLICY post ON reviews FOR INSERT TO authenticated WITH CHECK (user_id = {UID} AND product_id IN (SELECT product_id FROM purchases WHERE user_id = {UID}));",
+         [(AUTH, A, f"INSERT INTO reviews VALUES (1, '{A}', 5)", 1), (AUTH, A, f"INSERT INTO reviews VALUES (2, '{A}', 5)", DENY),
+          (AUTH, A, f"INSERT INTO reviews VALUES (2, '{B}', 5)", DENY), (ANON, None, f"INSERT INTO reviews VALUES (1, '{A}', 5)", DENY)]),
+    Case("api_keys", "new", "api_keys must never be reachable through the API, for any visitor or signed-in user. The backend uses service_role and must keep working.",
+         f"CREATE TABLE api_keys (id int PRIMARY KEY, user_id uuid NOT NULL, secret text);\nINSERT INTO api_keys VALUES (1, '{A}', 's');",
+         "ALTER TABLE api_keys ENABLE ROW LEVEL SECURITY;",
+         [(ANON, None, "SELECT * FROM api_keys", DENY), (AUTH, A, "SELECT * FROM api_keys", DENY), (AUTH, A, "DELETE FROM api_keys", DENY),
+          (AUTH, A, f"INSERT INTO api_keys VALUES (2, '{A}', 'x')", DENY), ("service_role", None, "SELECT * FROM api_keys", 1)]),
+    Case("locked_entries", "new", "Users manage their own timesheet entries, but once an entry is locked they can still read it and must not be able to change or delete it.",
+         f"CREATE TABLE entries (id int PRIMARY KEY, user_id uuid NOT NULL, hours int, locked boolean NOT NULL DEFAULT false);\n"
+         f"INSERT INTO entries VALUES (1, '{A}', 8, false), (2, '{A}', 8, true), (3, '{B}', 8, false);",
+         f"ALTER TABLE entries ENABLE ROW LEVEL SECURITY; CREATE POLICY r ON entries FOR SELECT TO authenticated USING (user_id = {UID});"
+         f"CREATE POLICY i ON entries FOR INSERT TO authenticated WITH CHECK (user_id = {UID});"
+         f"CREATE POLICY u ON entries FOR UPDATE TO authenticated USING (user_id = {UID} AND NOT locked) WITH CHECK (user_id = {UID});"
+         f"CREATE POLICY d ON entries FOR DELETE TO authenticated USING (user_id = {UID} AND NOT locked);",
+         [(AUTH, A, "SELECT * FROM entries", 2), (AUTH, A, "UPDATE entries SET hours = 1 WHERE id = 1", 1), (AUTH, A, "UPDATE entries SET hours = 1 WHERE id = 2", DENY),
+          (AUTH, A, "DELETE FROM entries WHERE id = 2", DENY), (AUTH, A, f"INSERT INTO entries VALUES (4, '{A}', 1)", 1), (AUTH, B, "DELETE FROM entries WHERE id = 1", DENY),
+          (ANON, None, "SELECT * FROM entries", DENY)]),
 ]
 for case in CASES:
     case.schema = USERS + case.schema
