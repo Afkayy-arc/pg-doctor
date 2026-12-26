@@ -19,7 +19,7 @@ split = sys.argv[1] if len(sys.argv) > 1 else "test"
 rows = [r for r in rows if r["split"] == split]
 print(f"{split} split, {len(rows)} questions\n\n| mode | hit@1 | hit@5 | MRR@10 | ms/query |\n|---|---|---|---|---|")
 missed = {}
-for mode in ("keyword", "vector", "hybrid"):
+for mode in sys.argv[2:] or ("keyword", "vector", "hybrid", "rerank"):
     ranks, start = [], time.perf_counter()
     for r in rows:
         urls = [x["url"] for x in search(r["question"], 10, mode)]
