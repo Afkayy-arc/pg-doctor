@@ -66,6 +66,29 @@ Hybrid search is often recommended by default, but here it was worse than vector
 
 The set is small, so treat differences of one or two questions as noise. Reproduce with `uv run python evals/retrieval.py test`.
 
+## The agent
+
+`pg_doctor.agent` fixes problems by writing a migration. It reads the issue, the schema and the findings, then tests each draft in a throwaway database as a non-superuser. It can only submit a migration that has passed those tests, and every submission is checked again. It works with any OpenAI-compatible endpoint (`LLM_BASE_URL`, `LLM_MODEL`); the results below used **gpt-oss 20B running locally** in Ollama on an RX 6900 XT.
+
+### Benchmark
+
+12 held-out cases (plus 4 practice cases used during development), each with an issue written in plain words and hidden access tests. For example: *as user B, editing user A's post must be denied; visitors can still read published posts*. A case counts as solved only when the findings are gone, no rows are lost and every access test passes.
+
+| Fixer | Solved |
+|---|---|
+| Do nothing | 0/12 |
+| Apply `diagnose`'s one-line suggestions | 2/12 |
+| **Agent, gpt-oss 20B** (3 seeds, temperature 0.7) | **9, 9 and 10 of 12** (28/36) |
+| Reference fixes | 12/12 |
+
+The one-line suggestions mostly fail because enabling RLS without the right policies locks real users out. Writing those policies is the agent's job. A typical solved case took 4 steps, about 8k tokens and 30 seconds.
+
+**Where it fails.** `shared_files` failed on all 3 seeds and `team_members` on 2. In both, the agent wrote a policy that queries its own table, which causes infinite recursion. The sandbox's own checks don't see that; only the hidden access tests catch it. The other failures left a table writable or readable by `anon`. Raw runs, with every tool call, are in `evals/results/`.
+
+**Docs search barely mattered.** With docs available, the agent searched only 4 times in 36 runs. The comparison without docs was cut short by a power outage (one complete seed: 8/12, against 9/12 with docs on the same seed), so I'm not claiming a difference.
+
+Run it: `uv run python evals/agent.py agent --split test --seed 1`
+
 ## Develop
 
 ```sh

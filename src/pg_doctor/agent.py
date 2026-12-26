@@ -4,6 +4,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+import httpx
 import psycopg
 
 from . import docs
@@ -78,7 +79,11 @@ def solve(box: Sandbox, issue: str, max_steps: int = 14, use_docs: bool = True, 
     tools = [t for t in TOOLS if use_docs or t["function"]["name"] != "search_docs"]
     for step in range(1, max_steps + 1):
         result.steps = step
-        reply = chat(messages, tools, **llm)
+        try:
+            reply = chat(messages, tools, **llm)
+        except httpx.HTTPError as e:
+            result.log.append({"step": step, "tool": "llm", "args": {}, "result": {"error": str(e)}})
+            return result  # counts as unsolved
         result.tokens += reply.pop("usage").get("total_tokens", 0)
         calls = reply.get("tool_calls") or []
         messages.append({k: reply[k] for k in ("role", "content", "tool_calls") if reply.get(k) is not None})
