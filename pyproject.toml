@@ -34,3 +34,4 @@ select = ["E", "F", "I", "B", "UP"]
 
 [tool.ruff.lint.per-file-ignores]
 "evals/make_questions.py" = ["E501"]
+"evals/cases.py" = ["E501"]

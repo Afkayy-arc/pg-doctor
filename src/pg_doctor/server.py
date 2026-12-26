@@ -33,10 +33,8 @@ def list_tables(schema: str = "public") -> list[dict[str, Any]]:
             " WHERE c.relkind IN ('r','p') AND n.nspname = %s ORDER BY 1", (schema,)).fetchall()
 
 
-@mcp.tool(annotations=READ)
-def describe_table(table: str, schema: str = "public") -> dict[str, Any]:
-    """Columns, constraints, indexes and RLS policies of one table."""
-    with db.readonly() as conn:
+def describe(table: str, schema: str, url: str | None = None) -> dict[str, Any]:
+    with db.readonly(url) as conn:
         rel = conn.execute(
             "SELECT c.oid, c.relrowsecurity AS rls FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
             " WHERE n.nspname = %s AND c.relname = %s", (schema, table)).fetchone()
@@ -59,6 +57,12 @@ def describe_table(table: str, schema: str = "public") -> dict[str, Any]:
                 "SELECT policyname AS name, cmd, roles::text[] AS roles, qual AS using, with_check FROM pg_policies"
                 " WHERE schemaname = %s AND tablename = %s ORDER BY 1", (schema, table)).fetchall(),
         }
+
+
+@mcp.tool(annotations=READ)
+def describe_table(table: str, schema: str = "public") -> dict[str, Any]:
+    """Columns, constraints, indexes and RLS policies of one table."""
+    return describe(table, schema)
 
 
 @mcp.tool(annotations=READ)
