@@ -76,7 +76,7 @@ def test_over_mcp(reader_url, monkeypatch):
         async with Client(mcp) as client:
             names = {t.name for t in (await client.list_tools()).tools}
             assert names == {"diagnose", "list_tables", "describe_table", "run_query",
-                             "explain_query", "slow_queries"}
+                             "explain_query", "slow_queries", "search_docs"}
             ok = await client.call_tool("describe_table", {"table": "per_row"})
             assert not ok.is_error and "auth.uid()" in str(ok.content)
             tables = await client.call_tool("list_tables", {})
